@@ -1,0 +1,6 @@
+{
+  "name": "Messenger",
+  "description": "Real-time social messaging app with chat threads, stories, reactions, active status, and photo sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

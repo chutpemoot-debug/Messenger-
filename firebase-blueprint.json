@@ -1,0 +1,562 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner-only private user account data and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address (PII, restricted to owner)."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["SYSTEM", "LIGHT", "DARK"],
+          "description": "Preferred appearance mode."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "themeMode", "createdAt", "updatedAt"]
+    },
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public Messenger profile without PII for contact discovery and active status.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional public avatar URL."
+        },
+        "avatarBase64": {
+          "type": "string",
+          "description": "Optional custom compressed JPEG avatar payload."
+        },
+        "customProfileSet": {
+          "type": "boolean",
+          "description": "Whether the user has customized their display name or avatar."
+        },
+        "developerVerified": {
+          "type": "boolean",
+          "description": "Server-rule-gated verified badge flag for the developer account."
+        },
+        "showEmailPublicly": {
+          "type": "boolean",
+          "description": "Whether the user's email is visible to other users."
+        },
+        "publicEmail": {
+          "type": "string",
+          "description": "Publicly shared email when showEmailPublicly is enabled."
+        },
+        "lastNameChangedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last displayName change for enforcing the 30-day cooldown on non-developer accounts."
+        },
+        "profileHandle": {
+          "type": "string",
+          "description": "Unique Messenger URL handle slug for finding and messaging the user."
+        },
+        "profileUrl": {
+          "type": "string",
+          "description": "Shareable Messenger profile URL (https://m.me/<profileHandle>)."
+        },
+        "accountBanned": {
+          "type": "boolean",
+          "description": "Permanent ban status controlled exclusively by the Developer ID."
+        },
+        "messagesBlocked": {
+          "type": "boolean",
+          "description": "Whether messaging is blocked for this user by the Developer ID."
+        },
+        "callsBlocked": {
+          "type": "boolean",
+          "description": "Whether voice/video calls are blocked for this user by the Developer ID."
+        },
+        "banReason": {
+          "type": "string",
+          "description": "Optional moderation note/reason set by the Developer ID."
+        },
+        "bannedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when permanent ban was applied."
+        },
+        "moderatedBy": {
+          "type": "string",
+          "description": "UID of the Developer ID that applied moderation."
+        },
+        "blockedUserIds": {
+          "type": "array",
+          "description": "Bounded list of user IDs blocked by this user (mutual DM, call, and online status block)."
+        },
+        "noteText": {
+          "type": "string",
+          "description": "Optional short Messenger Note status."
+        },
+        "noteUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when note was posted."
+        },
+        "activeStatusVisible": {
+          "type": "boolean",
+          "description": "Whether user shares online active dot."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Whether profile appears in Messenger directory."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last active server timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": ["userId", "displayName", "activeStatusVisible", "discoverable", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "1:1 direct message or group chat thread.",
+      "type": "object",
+      "properties": {
+        "conversationType": {
+          "type": "string",
+          "enum": ["DM", "GROUP"],
+          "description": "Thread kind."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Bounded list of participant UIDs (2 to 25)."
+        },
+        "participantNames": {
+          "type": "object",
+          "description": "Map of participant UID to display name."
+        },
+        "participantPhotos": {
+          "type": "object",
+          "description": "Map of participant UID to avatar URL."
+        },
+        "groupTitle": {
+          "type": "string",
+          "description": "Optional group chat title."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of conversation creator."
+        },
+        "themeId": {
+          "type": "string",
+          "enum": ["CLASSIC_BLUE", "BERRY", "SUNSET", "OCEAN", "VIOLET"],
+          "description": "Chat bubble color theme."
+        },
+        "quickEmoji": {
+          "type": "string",
+          "description": "Quick reaction emoji shown in composer."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview text of the latest message."
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "description": "UID of latest message sender."
+        },
+        "lastMessageSenderName": {
+          "type": "string",
+          "description": "Display name of latest message sender."
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest message."
+        },
+        "readByUids": {
+          "type": "array",
+          "description": "UIDs that have read the latest message."
+        },
+        "mutedByUids": {
+          "type": "array",
+          "description": "UIDs that muted notifications for this thread."
+        },
+        "pinnedByUids": {
+          "type": "array",
+          "description": "UIDs that pinned this thread."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": [
+        "conversationType",
+        "participantUids",
+        "participantNames",
+        "participantPhotos",
+        "createdBy",
+        "themeId",
+        "quickEmoji",
+        "lastMessageText",
+        "lastMessageSenderId",
+        "lastMessageSenderName",
+        "readByUids",
+        "mutedByUids",
+        "pinnedByUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a conversation with denormalized participantUids.",
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "description": "Parent conversation ID."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "UID of message sender."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of sender."
+        },
+        "senderPhotoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL of sender."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Denormalized participant UIDs from parent conversation."
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["TEXT", "IMAGE", "VOICE", "EMOJI", "UNSENT", "CALL_LOG"],
+          "description": "Message content type."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text."
+        },
+        "imageBase64": {
+          "type": "string",
+          "description": "Optional compressed JPEG base64 payload."
+        },
+        "audioBase64": {
+          "type": "string",
+          "description": "Optional compressed AAC/M4A base64 audio clip payload."
+        },
+        "audioDurationMs": {
+          "type": "integer",
+          "description": "Optional voice clip duration in milliseconds."
+        },
+        "audioWaveform": {
+          "type": "array",
+          "description": "Optional normalized amplitude bars (0-100) for voice message playback UI."
+        },
+        "replyToMessageId": {
+          "type": "string",
+          "description": "Optional quoted message ID."
+        },
+        "replyToSenderName": {
+          "type": "string",
+          "description": "Optional quoted sender name."
+        },
+        "replyToText": {
+          "type": "string",
+          "description": "Optional quoted message snippet."
+        },
+        "reactions": {
+          "type": "object",
+          "description": "Map of reacting user UID to emoji."
+        },
+        "unsent": {
+          "type": "boolean",
+          "description": "Whether message was unsent by sender."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": [
+        "conversationId",
+        "senderId",
+        "senderName",
+        "participantUids",
+        "messageType",
+        "text",
+        "reactions",
+        "unsent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "Messenger Story card shared with contacts.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "UID of story author."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of author."
+        },
+        "authorPhotoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL of author."
+        },
+        "storyType": {
+          "type": "string",
+          "enum": ["TEXT", "IMAGE"],
+          "description": "Story format."
+        },
+        "caption": {
+          "type": "string",
+          "description": "Story text or caption."
+        },
+        "gradientId": {
+          "type": "string",
+          "enum": ["BLUE_VIOLET", "SUNSET", "EMERALD", "MIDNIGHT"],
+          "description": "Background gradient style."
+        },
+        "imageBase64": {
+          "type": "string",
+          "description": "Optional compressed JPEG base64 image."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Whether visible to signed-in Messenger users."
+        },
+        "viewedByUids": {
+          "type": "array",
+          "description": "Bounded list of viewer UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "storyType",
+        "caption",
+        "gradientId",
+        "discoverable",
+        "viewedByUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time Messenger audio or video call signaling session with shared server duration.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerPhotoUrl": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "CONNECTED", "ENDED", "DECLINED"] },
+        "offerSdp": { "type": "string" },
+        "answerSdp": { "type": "string" },
+        "connectedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "conversationId",
+        "callerId",
+        "callerName",
+        "participantUids",
+        "callType",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallIceCandidate": {
+      "title": "CallIceCandidate",
+      "description": "WebRTC ICE candidate exchanged between call participants.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "candidate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    },
+    "TypingIndicator": {
+      "title": "TypingIndicator",
+      "description": "Ephemeral real-time typing status for a participant inside a conversation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the typing user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the typing user."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Denormalized participant UIDs from parent conversation."
+        },
+        "composing": {
+          "type": "boolean",
+          "description": "Whether the user is currently composing a message."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest typing heartbeat."
+        }
+      },
+      "required": ["userId", "displayName", "participantUids", "composing", "updatedAt"]
+    },
+    "AppVersionPolicy": {
+      "title": "AppVersionPolicy",
+      "description": "Global app version enforcement & kill-switch policy managed by the verified Developer ID.",
+      "type": "object",
+      "properties": {
+        "minSupportedVersionCode": {
+          "type": "integer",
+          "description": "Minimum BuildConfig.VERSION_CODE permitted to run the app."
+        },
+        "blockedVersionCodes": {
+          "type": "array",
+          "description": "Specific BuildConfig.VERSION_CODE integers that are remotely banned."
+        },
+        "latestVersionCode": {
+          "type": "integer",
+          "description": "Latest available BuildConfig.VERSION_CODE for optional in-app update prompts."
+        },
+        "latestVersionName": {
+          "type": "string",
+          "description": "Display version name of the latest available release (e.g. 2.0)."
+        },
+        "releaseNotes": {
+          "type": "string",
+          "description": "Optional release notes displayed in the in-app update prompt."
+        },
+        "blockReason": {
+          "type": "string",
+          "description": "Optional custom message shown to users on banned versions."
+        },
+        "updateUrl": {
+          "type": "string",
+          "description": "Optional HTTPS link where users can download the latest version."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the verified Developer account that last updated this policy."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest version policy update."
+        }
+      },
+      "required": ["minSupportedVersionCode", "blockedVersionCodes", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private owner-only user preferences and PII."
+    },
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public discoverable Messenger profiles and Notes."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "DM and group chat threads."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages within a conversation."
+    },
+    "/conversations/{conversationId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/TypingIndicator" },
+      "description": "Real-time typing indicators for participants inside a conversation."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Ephemeral Messenger Stories."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Audio and video call sessions."
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CallIceCandidate" },
+      "description": "WebRTC ICE candidates for a call session."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppVersionPolicy" },
+      "description": "Global app version kill-switch and minimum version enforcement document."
+    }
+  }
+}

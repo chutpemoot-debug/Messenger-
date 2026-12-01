@@ -1,0 +1,806 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isDeveloperAccount() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'arshixqueen@gmail.com';
+    }
+
+    function isOwnPublicEmail(data) {
+      return !('publicEmail' in data) || (
+        request.auth.token.email is string &&
+        data.publicEmail == request.auth.token.email &&
+        ('showEmailPublicly' in data) &&
+        data.showEmailPublicly == true
+      );
+    }
+
+    function isValidNameChangeUpdate() {
+      return isDeveloperAccount() ||
+             (
+               incoming().displayName == existing().displayName &&
+               (
+                 (!('lastNameChangedAt' in existing()) && !('lastNameChangedAt' in incoming())) ||
+                 ('lastNameChangedAt' in existing() && 'lastNameChangedAt' in incoming() && incoming().lastNameChangedAt == existing().lastNameChangedAt)
+               )
+             ) ||
+             (
+               incoming().displayName != existing().displayName &&
+               (!('lastNameChangedAt' in existing()) || request.time >= existing().lastNameChangedAt + duration.value(30, 'd')) &&
+               ('lastNameChangedAt' in incoming()) &&
+               incoming().lastNameChangedAt == request.time
+             );
+    }
+
+    function callerPublicPath() {
+      return /databases/$(database)/documents/users_public/$(request.auth.uid);
+    }
+
+    function hasCallerPublicDoc() {
+      return exists(callerPublicPath());
+    }
+
+    function callerPublicDoc() {
+      return get(callerPublicPath()).data;
+    }
+
+    function isCallerBanned() {
+      return hasCallerPublicDoc() &&
+             ('accountBanned' in callerPublicDoc()) &&
+             callerPublicDoc().accountBanned == true;
+    }
+
+    function isCallerMessagesBlocked() {
+      return hasCallerPublicDoc() &&
+             ('messagesBlocked' in callerPublicDoc()) &&
+             callerPublicDoc().messagesBlocked == true;
+    }
+
+    function isCallerCallsBlocked() {
+      return hasCallerPublicDoc() &&
+             ('callsBlocked' in callerPublicDoc()) &&
+             callerPublicDoc().callsBlocked == true;
+    }
+
+    function userPublicPath(uid) {
+      return /databases/$(database)/documents/users_public/$(uid);
+    }
+
+    function hasUserPublicDoc(uid) {
+      return exists(userPublicPath(uid));
+    }
+
+    function userPublicDoc(uid) {
+      return get(userPublicPath(uid)).data;
+    }
+
+    function isUserCallsBlocked(targetUid) {
+      return hasUserPublicDoc(targetUid) &&
+             (
+               (('callsBlocked' in userPublicDoc(targetUid)) &&
+                userPublicDoc(targetUid).callsBlocked == true) ||
+               (('accountBanned' in userPublicDoc(targetUid)) &&
+                userPublicDoc(targetUid).accountBanned == true)
+             );
+    }
+
+    function hasUserBlocked(blockerUid, targetUid) {
+      return hasUserPublicDoc(blockerUid) &&
+             ('blockedUserIds' in userPublicDoc(blockerUid)) &&
+             targetUid in userPublicDoc(blockerUid).blockedUserIds;
+    }
+
+    function isDmBlockedPair(uidA, uidB) {
+      return hasUserBlocked(uidA, uidB) || hasUserBlocked(uidB, uidA);
+    }
+
+    function convPath(convId) {
+      return /databases/$(database)/documents/conversations/$(convId);
+    }
+
+    function convDoc(convId) {
+      return get(convPath(convId)).data;
+    }
+
+    function isOwnDmId(convId) {
+      return convId.matches('^dm_(' + request.auth.uid + '_[a-zA-Z0-9_\\-]+|[a-zA-Z0-9_\\-]+_' + request.auth.uid + ')$');
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+
+    function isValidUserPrivate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+             data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserPublic(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 260000)) &&
+             (!('customProfileSet' in data) || data.customProfileSet is bool) &&
+             (!('developerVerified' in data) || data.developerVerified is bool) &&
+             (!('showEmailPublicly' in data) || data.showEmailPublicly is bool) &&
+             (!('publicEmail' in data) || (data.publicEmail is string && data.publicEmail.size() <= 254)) &&
+             (!('lastNameChangedAt' in data) || isValidTimestamp(data.lastNameChangedAt)) &&
+             (!('profileHandle' in data) || (data.profileHandle is string && data.profileHandle.size() >= 3 && data.profileHandle.size() <= 40 && data.profileHandle.matches('^[a-z0-9][a-z0-9._\\-]{2,39}$'))) &&
+             (!('profileUrl' in data) || (('profileHandle' in data) && data.profileUrl is string && data.profileUrl == ('https://m.me/' + data.profileHandle))) &&
+             (!('accountBanned' in data) || data.accountBanned is bool) &&
+             (!('messagesBlocked' in data) || data.messagesBlocked is bool) &&
+             (!('callsBlocked' in data) || data.callsBlocked is bool) &&
+             (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 200)) &&
+             (!('bannedAt' in data) || isValidTimestamp(data.bannedAt)) &&
+             (!('moderatedBy' in data) || (data.moderatedBy is string && data.moderatedBy.size() <= 128)) &&
+             (!('blockedUserIds' in data) || (
+               data.blockedUserIds is list &&
+               data.blockedUserIds.size() <= 200 &&
+               (data.blockedUserIds.size() == 0 || data.blockedUserIds[0] is string) &&
+               !(data.userId in data.blockedUserIds)
+             )) &&
+             (!('noteText' in data) || (data.noteText is string && data.noteText.size() <= 60)) &&
+             (!('noteUpdatedAt' in data) || isValidTimestamp(data.noteUpdatedAt)) &&
+             data.activeStatusVisible is bool &&
+             data.discoverable is bool &&
+             (!('lastActiveAt' in data) || isValidTimestamp(data.lastActiveAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConversation(data) {
+      return data.conversationType in ['DM', 'GROUP'] &&
+             data.participantUids is list &&
+             data.participantUids.size() >= 2 &&
+             data.participantUids.size() <= 25 &&
+             data.participantUids[0] is string &&
+             data.participantNames is map &&
+             data.participantNames.size() <= 25 &&
+             data.participantPhotos is map &&
+             data.participantPhotos.size() <= 25 &&
+             (!('groupTitle' in data) || (data.groupTitle is string && data.groupTitle.size() >= 1 && data.groupTitle.size() <= 60)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.themeId in ['CLASSIC_BLUE', 'BERRY', 'SUNSET', 'OCEAN', 'VIOLET'] &&
+             data.quickEmoji is string && data.quickEmoji.size() >= 1 && data.quickEmoji.size() <= 16 &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
+             data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
+             data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 60 &&
+             (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt)) &&
+             data.readByUids is list && data.readByUids.size() <= 25 &&
+             (data.readByUids.size() == 0 || data.readByUids[0] is string) &&
+             data.mutedByUids is list && data.mutedByUids.size() <= 25 &&
+             (data.mutedByUids.size() == 0 || data.mutedByUids[0] is string) &&
+             data.pinnedByUids is list && data.pinnedByUids.size() <= 25 &&
+             (data.pinnedByUids.size() == 0 || data.pinnedByUids[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.conversationId is string && isValidId(data.conversationId) &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             (!('senderPhotoUrl' in data) || (data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 500)) &&
+             data.participantUids is list &&
+             data.participantUids.size() >= 2 &&
+             data.participantUids.size() <= 25 &&
+             data.participantUids[0] is string &&
+             data.messageType in ['TEXT', 'IMAGE', 'VOICE', 'EMOJI', 'UNSENT', 'CALL_LOG'] &&
+             data.text is string && data.text.size() <= 2000 &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 260000)) &&
+             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() <= 260000)) &&
+             (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 65000)) &&
+             (!('audioWaveform' in data) || (
+               data.audioWaveform is list &&
+               data.audioWaveform.size() <= 40 &&
+               (data.audioWaveform.size() == 0 || data.audioWaveform[0] is int)
+             )) &&
+             (!('replyToMessageId' in data) || (data.replyToMessageId is string && isValidId(data.replyToMessageId))) &&
+             (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 60)) &&
+             (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 200)) &&
+             data.reactions is map && data.reactions.size() <= 25 &&
+             data.unsent is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTypingIndicator(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.participantUids is list &&
+             data.participantUids.size() >= 2 &&
+             data.participantUids.size() <= 25 &&
+             data.participantUids[0] is string &&
+             data.composing is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStory(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500)) &&
+             data.storyType in ['TEXT', 'IMAGE'] &&
+             data.caption is string && data.caption.size() <= 300 &&
+             data.gradientId in ['BLUE_VIOLET', 'SUNSET', 'EMERALD', 'MIDNIGHT'] &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 260000)) &&
+             data.discoverable is bool &&
+             data.viewedByUids is list && data.viewedByUids.size() <= 100 &&
+             (data.viewedByUids.size() == 0 || data.viewedByUids[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCallSession(data) {
+      return data.conversationId is string && isValidId(data.conversationId) &&
+             data.callerId is string && data.callerId.size() >= 1 && data.callerId.size() <= 128 &&
+             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
+             (!('callerPhotoUrl' in data) || (data.callerPhotoUrl is string && data.callerPhotoUrl.size() <= 500)) &&
+             data.participantUids is list &&
+             data.participantUids.size() >= 2 &&
+             data.participantUids.size() <= 25 &&
+             data.participantUids[0] is string &&
+             data.callType in ['AUDIO', 'VIDEO'] &&
+             data.status in ['RINGING', 'CONNECTED', 'ENDED', 'DECLINED'] &&
+             (!('offerSdp' in data) || (data.offerSdp is string && data.offerSdp.size() <= 30000)) &&
+             (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 30000)) &&
+             (!('connectedAt' in data) || isValidTimestamp(data.connectedAt)) &&
+             (!('endedAt' in data) || isValidTimestamp(data.endedAt)) &&
+             (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVersionPolicy(data) {
+      return data.minSupportedVersionCode is int &&
+             data.minSupportedVersionCode >= 1 &&
+             data.minSupportedVersionCode <= 1000000 &&
+             data.blockedVersionCodes is list &&
+             data.blockedVersionCodes.size() <= 100 &&
+             (data.blockedVersionCodes.size() == 0 || data.blockedVersionCodes[0] is int) &&
+             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 1000000)) &&
+             (!('latestVersionName' in data) || (data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40)) &&
+             (!('releaseNotes' in data) || (data.releaseNotes is string && data.releaseNotes.size() <= 400)) &&
+             (!('blockReason' in data) || (data.blockReason is string && data.blockReason.size() <= 300)) &&
+             (!('updateUrl' in data) || (data.updateUrl is string && data.updateUrl.size() <= 500 && data.updateUrl.matches('^https://.*'))) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 1. Private User Profile & Settings (Owner-only PII isolation)
+    match /users_private/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'themeMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'themeMode', 'createdAt', 'updatedAt']) &&
+                       isValidUserPrivate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserPrivate(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'themeMode', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Public Messenger Profile (Zero PII; supports People directory & Notes)
+    match /users_public/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.discoverable == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'activeStatusVisible', 'discoverable', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'photoUrl', 'avatarBase64', 'customProfileSet',
+                         'developerVerified', 'showEmailPublicly', 'publicEmail', 'lastNameChangedAt',
+                         'profileHandle', 'profileUrl',
+                         'accountBanned', 'messagesBlocked', 'callsBlocked', 'banReason', 'bannedAt', 'moderatedBy',
+                         'blockedUserIds',
+                         'noteText', 'noteUpdatedAt',
+                         'activeStatusVisible', 'discoverable', 'lastActiveAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserPublic(incoming()) &&
+                       (!('developerVerified' in incoming()) || incoming().developerVerified == false || isDeveloperAccount()) &&
+                       (!('accountBanned' in incoming()) || incoming().accountBanned == false) &&
+                       (!('messagesBlocked' in incoming()) || incoming().messagesBlocked == false) &&
+                       (!('callsBlocked' in incoming()) || incoming().callsBlocked == false) &&
+                       (!('blockedUserIds' in incoming()) || incoming().blockedUserIds.size() == 0) &&
+                       !('banReason' in incoming()) &&
+                       !('bannedAt' in incoming()) &&
+                       !('moderatedBy' in incoming()) &&
+                       isOwnPublicEmail(incoming()) &&
+                       (!('lastNameChangedAt' in incoming()) || isDeveloperAccount());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserPublic(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           request.auth.uid == userId &&
+                           (!('accountBanned' in existing()) || existing().accountBanned == false) &&
+                           (!('developerVerified' in incoming()) || incoming().developerVerified == false || isDeveloperAccount()) &&
+                           isOwnPublicEmail(incoming()) &&
+                           isValidNameChangeUpdate() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'photoUrl', 'avatarBase64', 'customProfileSet',
+                             'developerVerified', 'showEmailPublicly', 'publicEmail', 'lastNameChangedAt',
+                             'profileHandle', 'profileUrl', 'blockedUserIds',
+                             'noteText', 'noteUpdatedAt',
+                             'activeStatusVisible', 'discoverable', 'lastActiveAt', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           isDeveloperAccount() &&
+                           userId != request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'accountBanned', 'messagesBlocked', 'callsBlocked',
+                             'banReason', 'bannedAt', 'moderatedBy', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       (!('accountBanned' in existing()) || existing().accountBanned == false);
+    }
+
+    // 3. Conversations (1:1 DMs and Group Chats)
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() &&
+                    isValidId(conversationId) &&
+                    (
+                      (resource != null && request.auth.uid in resource.data.participantUids) ||
+                      (resource == null && isOwnDmId(conversationId))
+                    );
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       !isCallerBanned() &&
+                       !isCallerMessagesBlocked() &&
+                       isValidConversation(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       request.auth.uid in incoming().participantUids &&
+                       (
+                         incoming().conversationType != 'DM' ||
+                         (incoming().participantUids.size() == 2 && !isDmBlockedPair(incoming().participantUids[0], incoming().participantUids[1]))
+                       ) &&
+                       incoming().keys().hasAll([
+                         'conversationType', 'participantUids', 'participantNames', 'participantPhotos',
+                         'createdBy', 'themeId', 'quickEmoji', 'lastMessageText',
+                         'lastMessageSenderId', 'lastMessageSenderName',
+                         'readByUids', 'mutedByUids', 'pinnedByUids', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'conversationType', 'participantUids', 'participantNames', 'participantPhotos',
+                         'groupTitle', 'createdBy', 'themeId', 'quickEmoji', 'lastMessageText',
+                         'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt',
+                         'readByUids', 'mutedByUids', 'pinnedByUids', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       !isCallerBanned() &&
+                       isValidConversation(incoming()) &&
+                       request.auth.uid in existing().participantUids &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().conversationType == existing().conversationType &&
+                       incoming().participantUids == existing().participantUids &&
+                       (
+                         // Action 1: Send message metadata update (blocked if messagesBlocked or DM pair blocked)
+                         (
+                           !isCallerMessagesBlocked() &&
+                           (
+                             existing().conversationType != 'DM' ||
+                             (existing().participantUids.size() == 2 && !isDmBlockedPair(existing().participantUids[0], existing().participantUids[1]))
+                           ) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName',
+                             'lastMessageAt', 'readByUids', 'updatedAt'
+                           ]) &&
+                           incoming().lastMessageSenderId == request.auth.uid
+                         ) ||
+                         // Action 2: Mark read / unread
+                         incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'updatedAt']) ||
+                         // Action 3: Customize chat theme, quick emoji, or group title
+                         incoming().diff(existing()).affectedKeys().hasOnly(['themeId', 'quickEmoji', 'groupTitle', 'updatedAt']) ||
+                         // Action 4: Mute or pin thread
+                         incoming().diff(existing()).affectedKeys().hasOnly(['mutedByUids', 'pinnedByUids', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       !isCallerBanned() &&
+                       request.auth.uid == existing().createdBy;
+
+      // 4. Messages Subcollection (Denormalized participantUids for zero-lookup list queries)
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+                      isValidId(conversationId) &&
+                      isValidId(messageId) &&
+                      resource != null &&
+                      request.auth.uid in resource.data.participantUids;
+
+        allow list: if isSignedIn() &&
+                       request.auth.uid in resource.data.participantUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         !isCallerBanned() &&
+                         (!isCallerMessagesBlocked() || incoming().messageType == 'CALL_LOG') &&
+                         isValidChatMessage(incoming()) &&
+                         incoming().conversationId == conversationId &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         incoming().unsent == false &&
+                         incoming().reactions.size() == 0 &&
+                         incoming().keys().hasAll([
+                           'conversationId', 'senderId', 'senderName', 'participantUids',
+                           'messageType', 'text', 'reactions', 'unsent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'conversationId', 'senderId', 'senderName', 'senderPhotoUrl',
+                           'participantUids', 'messageType', 'text', 'imageBase64',
+                           'audioBase64', 'audioDurationMs', 'audioWaveform',
+                           'replyToMessageId', 'replyToSenderName', 'replyToText',
+                           'reactions', 'unsent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         (incoming().messageType != 'VOICE' || ('audioBase64' in incoming() && incoming().audioBase64.size() >= 1)) &&
+                         exists(convPath(conversationId)) &&
+                         request.auth.uid in convDoc(conversationId).participantUids &&
+                         incoming().participantUids == convDoc(conversationId).participantUids &&
+                         (
+                           incoming().messageType == 'CALL_LOG' ||
+                           convDoc(conversationId).conversationType != 'DM' ||
+                           (
+                             convDoc(conversationId).participantUids.size() == 2 &&
+                             !isDmBlockedPair(convDoc(conversationId).participantUids[0], convDoc(conversationId).participantUids[1])
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         !isCallerBanned() &&
+                         isValidChatMessage(incoming()) &&
+                         request.auth.uid in existing().participantUids &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().participantUids == existing().participantUids &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action 1: Any participant toggles ONLY their own UID reaction (blocked in DM if mutually blocked)
+                           (
+                             existing().unsent == false &&
+                             (
+                               !exists(convPath(conversationId)) ||
+                               convDoc(conversationId).conversationType != 'DM' ||
+                               (existing().participantUids.size() == 2 && !isDmBlockedPair(existing().participantUids[0], existing().participantUids[1]))
+                             ) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
+                             incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) &&
+                             (!(request.auth.uid in incoming().reactions) || (
+                               incoming().reactions[request.auth.uid] is string &&
+                               incoming().reactions[request.auth.uid].size() >= 1 &&
+                               incoming().reactions[request.auth.uid].size() <= 16
+                             ))
+                           ) ||
+                           // Action 2: Sender unsends their own message
+                           (
+                             existing().senderId == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'unsent', 'messageType', 'text', 'imageBase64',
+                               'audioBase64', 'audioDurationMs', 'audioWaveform', 'updatedAt'
+                             ]) &&
+                             incoming().unsent == true &&
+                             incoming().messageType == 'UNSENT' &&
+                             incoming().text == '' &&
+                             !('imageBase64' in incoming()) &&
+                             !('audioBase64' in incoming()) &&
+                             !('audioDurationMs' in incoming()) &&
+                             (!('audioWaveform' in incoming()) || incoming().audioWaveform.size() == 0)
+                           )
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         !isCallerBanned() &&
+                         existing().senderId == request.auth.uid;
+      }
+
+      // 4b. Real-time Typing Indicators Subcollection (Denormalized participantUids for zero-lookup list queries)
+      match /typing/{userId} {
+        allow get: if isSignedIn() &&
+                      isValidId(conversationId) &&
+                      isValidId(userId) &&
+                      (
+                        (resource != null && request.auth.uid in resource.data.participantUids) ||
+                        (resource == null && request.auth.uid == userId)
+                      );
+
+        allow list: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       request.auth.uid in resource.data.participantUids;
+
+        allow create, update: if isSignedIn() &&
+                                 isValidId(conversationId) &&
+                                 isValidId(userId) &&
+                                 request.auth.uid == userId &&
+                                 !isCallerBanned() &&
+                                 !isCallerMessagesBlocked() &&
+                                 isValidTypingIndicator(incoming()) &&
+                                 incoming().userId == request.auth.uid &&
+                                 request.auth.uid in incoming().participantUids &&
+                                 incoming().keys().hasAll(['userId', 'displayName', 'participantUids', 'composing', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'displayName', 'participantUids', 'composing', 'updatedAt']) &&
+                                 exists(convPath(conversationId)) &&
+                                 request.auth.uid in convDoc(conversationId).participantUids &&
+                                 incoming().participantUids == convDoc(conversationId).participantUids &&
+                                 (
+                                   convDoc(conversationId).conversationType != 'DM' ||
+                                   (
+                                     convDoc(conversationId).participantUids.size() == 2 &&
+                                     !isDmBlockedPair(convDoc(conversationId).participantUids[0], convDoc(conversationId).participantUids[1])
+                                   )
+                                 );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         !isCallerBanned();
+      }
+    }
+
+    // 5. Stories (Publicly discoverable among signed-in Messenger users)
+    match /stories/{storyId} {
+      allow get: if isSignedIn() && isValidId(storyId) && (resource.data.discoverable == true || resource.data.authorId == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.discoverable == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       !isCallerBanned() &&
+                       isValidStory(incoming()) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'authorId', 'authorName', 'storyType', 'caption',
+                         'gradientId', 'discoverable', 'viewedByUids', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorId', 'authorName', 'authorPhotoUrl', 'storyType', 'caption',
+                         'gradientId', 'imageBase64', 'discoverable', 'viewedByUids', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       !isCallerBanned() &&
+                       isValidStory(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Author updates caption or visibility
+                         (
+                           existing().authorId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'discoverable', 'updatedAt'])
+                         ) ||
+                         // Action 2: Any viewer records themselves in viewedByUids
+                         (
+                           existing().discoverable == true &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['viewedByUids', 'updatedAt']) &&
+                           request.auth.uid in incoming().viewedByUids &&
+                           incoming().viewedByUids.hasAll(existing().viewedByUids)
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(storyId) && !isCallerBanned() && existing().authorId == request.auth.uid;
+    }
+
+    // 6. Voice & Video Call Sessions (WebRTC signaling + shared duration; blocked if callsBlocked or accountBanned)
+    match /calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && (resource == null || request.auth.uid in resource.data.participantUids);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       !isCallerBanned() &&
+                       !isCallerCallsBlocked() &&
+                       isValidCallSession(incoming()) &&
+                       incoming().callerId == request.auth.uid &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().status == 'RINGING' &&
+                       !('connectedAt' in incoming()) &&
+                       !('endedAt' in incoming()) &&
+                       !('durationSeconds' in incoming()) &&
+                       !('answerSdp' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'conversationId', 'callerId', 'callerName', 'participantUids',
+                         'callType', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'conversationId', 'callerId', 'callerName', 'callerPhotoUrl',
+                         'participantUids', 'callType', 'status', 'offerSdp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       exists(convPath(incoming().conversationId)) &&
+                       request.auth.uid in convDoc(incoming().conversationId).participantUids &&
+                       incoming().participantUids == convDoc(incoming().conversationId).participantUids &&
+                       (
+                         incoming().participantUids.size() > 2 ||
+                         (
+                           (incoming().participantUids[0] == request.auth.uid || !isUserCallsBlocked(incoming().participantUids[0])) &&
+                           (incoming().participantUids[1] == request.auth.uid || !isUserCallsBlocked(incoming().participantUids[1])) &&
+                           !isDmBlockedPair(incoming().participantUids[0], incoming().participantUids[1])
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       request.auth.uid in existing().participantUids &&
+                       !isCallerBanned() &&
+                       isValidCallSession(incoming()) &&
+                       incoming().conversationId == existing().conversationId &&
+                       incoming().callerId == existing().callerId &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().callType == existing().callType &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Caller sets or updates WebRTC offerSdp
+                         (
+                           request.auth.uid == existing().callerId &&
+                           existing().status in ['RINGING', 'CONNECTED'] &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['offerSdp', 'updatedAt'])
+                         ) ||
+                         // Callee sets WebRTC answerSdp
+                         (
+                           request.auth.uid != existing().callerId &&
+                           existing().status in ['RINGING', 'CONNECTED'] &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['answerSdp', 'updatedAt']) &&
+                           !isCallerCallsBlocked() &&
+                           (existing().participantUids.size() > 2 || !isDmBlockedPair(existing().participantUids[0], existing().participantUids[1]))
+                         ) ||
+                         // Answer call (RINGING -> CONNECTED)
+                         (
+                           existing().status == 'RINGING' &&
+                           incoming().status == 'CONNECTED' &&
+                           ('connectedAt' in incoming()) &&
+                           incoming().connectedAt == request.time &&
+                           !('endedAt' in incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'connectedAt', 'answerSdp', 'updatedAt']) &&
+                           !isCallerCallsBlocked() &&
+                           (existing().participantUids.size() > 2 || !isDmBlockedPair(existing().participantUids[0], existing().participantUids[1]))
+                         ) ||
+                         // Decline incoming call (RINGING -> DECLINED)
+                         (
+                           existing().status == 'RINGING' &&
+                           incoming().status == 'DECLINED' &&
+                           ('endedAt' in incoming()) &&
+                           incoming().endedAt == request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAt', 'updatedAt'])
+                         ) ||
+                         // End call (RINGING or CONNECTED -> ENDED)
+                         (
+                           existing().status in ['RINGING', 'CONNECTED'] &&
+                           incoming().status == 'ENDED' &&
+                           ('endedAt' in incoming()) &&
+                           incoming().endedAt == request.time &&
+                           (!('connectedAt' in existing()) || ('connectedAt' in incoming() && incoming().connectedAt == existing().connectedAt)) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAt', 'durationSeconds', 'updatedAt'])
+                         ) ||
+                         // Backfill shared server durationSeconds once after ENDED
+                         (
+                           existing().status == 'ENDED' &&
+                           incoming().status == 'ENDED' &&
+                           !('durationSeconds' in existing()) &&
+                           ('durationSeconds' in incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['durationSeconds', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(callId) && !isCallerBanned() && existing().callerId == request.auth.uid;
+
+      // WebRTC ICE Candidates subcollection
+      match /candidates/{candidateId} {
+        allow get, list: if isSignedIn() &&
+                              exists(/databases/$(database)/documents/calls/$(callId)) &&
+                              request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(candidateId) &&
+                         !isCallerBanned() &&
+                         !isCallerCallsBlocked() &&
+                         exists(/databases/$(database)/documents/calls/$(callId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         (
+                           get(/databases/$(database)/documents/calls/$(callId)).data.participantUids.size() > 2 ||
+                           !isDmBlockedPair(
+                             get(/databases/$(database)/documents/calls/$(callId)).data.participantUids[0],
+                             get(/databases/$(database)/documents/calls/$(callId)).data.participantUids[1]
+                           )
+                         ) &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().sdpMid is string &&
+                         incoming().sdpMid.size() <= 64 &&
+                         incoming().sdpMLineIndex is int &&
+                         incoming().sdpMLineIndex >= 0 &&
+                         incoming().sdpMLineIndex <= 32 &&
+                         incoming().candidate is string &&
+                         incoming().candidate.size() >= 1 &&
+                         incoming().candidate.size() <= 2000 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         incoming().keys().hasAll(['senderId', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']);
+      }
+    }
+
+    // 7. App Version Control & Kill-Switch (Read by signed-in users; written only by Developer ID)
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && configId == 'version_control';
+      allow list, delete: if false;
+
+      allow create, update: if isDeveloperAccount() &&
+                               configId == 'version_control' &&
+                               isValidVersionPolicy(incoming()) &&
+                               incoming().keys().hasAll(['minSupportedVersionCode', 'blockedVersionCodes', 'updatedAt']) &&
+                               incoming().keys().hasOnly([
+                                 'minSupportedVersionCode',
+                                 'blockedVersionCodes',
+                                 'latestVersionCode',
+                                 'latestVersionName',
+                                 'releaseNotes',
+                                 'blockReason',
+                                 'updateUrl',
+                                 'updatedBy',
+                                 'updatedAt'
+                               ]) &&
+                               (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid);
+    }
+  }
+}
